@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       symbol:
-        description: "Pair, for example EURUSD (also XAUUSD)"
+        description: "Pair, for example EURUSD"
         required: true
         default: "EURUSD"
       mode:
@@ -64,23 +64,23 @@ jobs:
       - name: Download 15 minute history from Dukascopy
         shell: bash
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          YEARS: ${{ inputs.years }}
+          SYMBOL: ${{ inputs.symbol || 'EURUSD' }}
+          YEARS: ${{ inputs.years || '2' }}
         run: |
+          set -o pipefail
           sym=$(echo "$SYMBOL" | tr 'A-Z' 'a-z' | tr -cd 'a-z')
           from=$(date -u -d "$YEARS years ago" +%F)
           to=$(date -u -d "yesterday" +%F)
+          : > report.txt
           echo "Downloading $sym from $from to $to" | tee dl.log
           rm -rf history; mkdir -p history
-          # slow and patient: small batches, pauses, retries
-          set -o pipefail
           npx --yes dukascopy-node -i "$sym" -from "$from" -to "$to" -t m15 -p bid -f csv -dir history \
             -bs 5 -bp 1000 -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 2>&1 | tee -a dl.log
           f=$(ls history/*.csv 2>/dev/null | head -1)
           rows=0; [ -n "$f" ] && rows=$(wc -l < "$f")
           echo "Rows downloaded: $rows" | tee -a dl.log
           if [ "$rows" -lt 1000 ]; then
-            echo "Too little data, trying one month as a test..." | tee -a dl.log
+            echo "Too little data, trying one month as a diagnostic..." | tee -a dl.log
             rm -rf test; mkdir test
             npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -p bid -f csv -dir test -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 2>&1 | tee -a dl.log || true
             ls -la test | tee -a dl.log
@@ -90,13 +90,13 @@ jobs:
       - name: Replay history
         shell: bash
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          MODE: ${{ inputs.mode }}
-          STEP: ${{ inputs.step }}
-          SPREAD: ${{ inputs.spread }}
-          SLIPPAGE: ${{ inputs.slippage }}
-          COMMISSION: ${{ inputs.commission }}
-          RISK: ${{ inputs.risk }}
+          SYMBOL: ${{ inputs.symbol || 'EURUSD' }}
+          MODE: ${{ inputs.mode || 'scalp' }}
+          STEP: ${{ inputs.step || '1' }}
+          SPREAD: ${{ inputs.spread || '0.6' }}
+          SLIPPAGE: ${{ inputs.slippage || '0.2' }}
+          COMMISSION: ${{ inputs.commission || '0' }}
+          RISK: ${{ inputs.risk || '0.25' }}
         run: |
           set -o pipefail
           f=$(ls history/*.csv | head -1)
@@ -112,8 +112,8 @@ jobs:
       - name: Show results on the summary page
         if: always()
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          MODE: ${{ inputs.mode }}
+          SYMBOL: ${{ inputs.symbol || 'EURUSD' }}
+          MODE: ${{ inputs.mode || 'scalp' }}
         run: |
           { echo "### Backtest: $SYMBOL ($MODE)"; echo '```'; cat report.txt 2>/dev/null || echo "no report was written"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -121,3 +121,4 @@ jobs:
         with:
           name: backtest-report
           path: report.txt
+          if-no-files-found: warn
