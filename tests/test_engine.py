@@ -196,8 +196,8 @@ def test_historical_validation_passes_all_execution_costs(monkeypatch):
     df = pd.DataFrame(dict(open=px, high=px + 0.0001, low=px - 0.0001, close=px, volume=0.0), index=idx)
 
     validation.replay(df, "EURUSD", "scalp", step=3, spread_pips=0.6,
-                      slippage_pips=0.2, commission_pips=0.1, progress=False)
-    assert captured == {"spread_pips": 0.6, "slippage_pips": 0.2, "commission_pips": 0.1}
+                      slippage_pips=0.2, commission_pips=0.1, risk_pct=0.25, progress=False)
+    assert captured == {"risk_pct": 0.25, "spread_pips": 0.6, "slippage_pips": 0.2, "commission_pips": 0.1}
 
 
 def test_split_backtest_separates_periods_and_breakdown_groups():
