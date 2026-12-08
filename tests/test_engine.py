@@ -180,6 +180,26 @@ def test_same_candle_conflict_counts_as_loss_and_costs_reduce_r():
     assert r1.trades["r"].iloc[0] < r0.trades["r"].iloc[0], "costs must make the result worse"
 
 
+def test_historical_validation_passes_all_execution_costs(monkeypatch):
+    from types import SimpleNamespace
+    import fxbot.validate as validation
+
+    captured = {}
+    def fake_backtest(df, signals, symbol, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(stats={}, trades=pd.DataFrame())
+
+    monkeypatch.setattr(validation, "analyze", lambda *args, **kwargs: {"signal": None})
+    monkeypatch.setattr(validation, "run_backtest", fake_backtest)
+    idx = pd.date_range("2025-01-06", periods=300, freq="15min", tz="UTC")
+    px = np.full(300, 1.1)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0001, low=px - 0.0001, close=px, volume=0.0), index=idx)
+
+    validation.replay(df, "EURUSD", "scalp", step=3, spread_pips=0.6,
+                      slippage_pips=0.2, commission_pips=0.1, progress=False)
+    assert captured == {"spread_pips": 0.6, "slippage_pips": 0.2, "commission_pips": 0.1}
+
+
 def test_split_backtest_separates_periods_and_breakdown_groups():
     df = frames()["swing"]
     sigs = STRATEGIES["donchian"]("swing").generate(df, "EURUSD")
