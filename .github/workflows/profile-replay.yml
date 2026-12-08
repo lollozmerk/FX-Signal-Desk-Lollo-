@@ -36,8 +36,10 @@ jobs:
           test -n "$(ls history/*.csv 2>/dev/null)"
       - name: Profile exact replay analysis path
         env:
-          BARS: ${{ inputs.bars }}
-        run: python tools/profile_replay.py --csv "$(ls history/*.csv | head -1)" --bars "$BARS" 2>&1 | tee profile.txt
+          BARS: ${{ inputs.bars || '120' }}
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python tools/profile_replay.py --csv "$(ls history/*.csv | head -1)" --bars "$BARS" 2>&1 | tee profile.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
