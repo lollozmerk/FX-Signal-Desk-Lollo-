@@ -11,7 +11,7 @@ from fxbot.data import resample, synthetic
 from fxbot.regime import current_regime, regime_series
 from fxbot.risk import atr_stop, dedupe, invalidated, position_size, validate
 from fxbot.strategies import FAMILIES, STRATEGIES, Signal
-from fxbot.workflow import evaluate, plan, setups
+from fxbot.workflow import evaluate, execute, plan, setups
 
 CASES = [(n, m) for n, c in STRATEGIES.items() for m in c.PRESETS]
 _cache = {}
@@ -195,6 +195,49 @@ def test_split_backtest_separates_periods_and_breakdown_groups():
 def _wf_frames(days=120):
     raw = synthetic("5m", days=days, step_min=5)
     return raw, {"5m": raw, "15m": resample(raw, "15m"), "1h": resample(raw, "1h")}
+
+
+def test_limit_setup_requires_a_confirmation_bar_after_the_touch():
+    idx = pd.date_range("2025-01-06", periods=40, freq="5min", tz="UTC")
+    px = np.full(40, 1.1000)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0002, low=px - 0.0002, close=px, volume=0.0), index=idx)
+    # The final candle touches the limit: it cannot also serve as the later confirmation candle.
+    df.iloc[-1, df.columns.get_loc("low")] = 1.0998
+    s = Signal(10, idx[-2], "EURUSD", "ict", "scalp", 1, 1.0998, 1.0980, 1.1034, 2.0,
+               "limit", 6, "test", "London KZ", "ict", "15m", "trending", "x")
+    cfg = config.load("none.json")
+    out = execute(df, s, 0.001, cfg)
+    assert not out["ready"] and "later 5m confirmation" in out["wait"]
+
+
+def test_limit_setup_uses_confirmation_strictly_after_touch():
+    idx = pd.date_range("2025-01-06", periods=40, freq="5min", tz="UTC")
+    px = np.full(40, 1.1000)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0002, low=px - 0.0002, close=px, volume=0.0), index=idx)
+    df.iloc[-2, df.columns.get_loc("low")] = 1.0997  # limit touch
+    df.iloc[-1, df.columns.get_loc("open")] = 1.1001
+    df.iloc[-1, df.columns.get_loc("high")] = 1.1005
+    df.iloc[-1, df.columns.get_loc("close")] = 1.1004  # bullish close through prior high
+    s = Signal(10, idx[10], "EURUSD", "ict", "scalp", 1, 1.0998, 1.0980, 1.1034, 2.0,
+               "limit", 6, "test", "London KZ", "ict", "15m", "trending", "x")
+    out = execute(df, s, 0.001, config.load("none.json"))
+    assert out["ready"] and out["entry"] == pytest.approx(1.0998)
+
+
+def test_backtest_stop_gap_is_filled_at_the_open():
+    idx = pd.date_range("2025-01-06", periods=20, freq="15min", tz="UTC")
+    p = np.full(20, 1.1000)
+    df = pd.DataFrame(dict(open=p, high=p + 0.0002, low=p - 0.0002, close=p, volume=0.0), index=idx)
+    df.iloc[11, df.columns.get_loc("open")] = 1.0900
+    df.iloc[11, df.columns.get_loc("high")] = 1.0910
+    df.iloc[11, df.columns.get_loc("low")] = 1.0890
+    df.iloc[11, df.columns.get_loc("close")] = 1.0905
+    s = Signal(10, idx[10], "EURUSD", "t", "scalp", 1, 1.1000, 1.0950, 1.1100, 2.0,
+               "market", 0, "", "Asia", "trend", "15m", "trending")
+    result = run_backtest(df, [s], "EURUSD", spread_pips=0)
+    assert result.trades.iloc[0]["outcome"] == "SL"
+    assert result.trades.iloc[0]["exit"] == pytest.approx(1.0900)
+    assert result.trades.iloc[0]["r"] == pytest.approx(-2.0)
 
 
 def test_workflow_missing_data_is_no_trade():
