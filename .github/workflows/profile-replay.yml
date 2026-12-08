@@ -1,5 +1,10 @@
 name: profile-replay
 on:
+  push:
+    branches: [perf/profile-replay]
+    paths:
+      - ".github/workflows/profile-replay.yml"
+      - "tools/profile_replay.py"
   workflow_dispatch:
     inputs:
       bars:
