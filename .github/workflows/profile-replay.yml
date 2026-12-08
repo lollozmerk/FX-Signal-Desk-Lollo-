@@ -1,0 +1,41 @@
+name: profile-replay
+on:
+  workflow_dispatch:
+    inputs:
+      bars:
+        description: "Number of representative replay bars to profile"
+        required: true
+        default: "120"
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: pip install -r requirements.txt
+      - name: Download history
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p history
+          npx --yes dukascopy-node -i eurusd -from "$(date -u -d '2 years ago' +%F)" -to "$(date -u -d 'yesterday' +%F)" -t m15 -p bid -f csv -dir history -bs 5 -bp 1000 -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 --no-fail-after-retries 2>&1 | tee download.log
+          test -n "$(ls history/*.csv 2>/dev/null)"
+      - name: Profile exact replay analysis path
+        env:
+          BARS: ${{ inputs.bars }}
+        run: python tools/profile_replay.py --csv "$(ls history/*.csv | head -1)" --bars "$BARS" 2>&1 | tee profile.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-profile
+          path: profile.txt
+          if-no-files-found: warn
