@@ -116,3 +116,20 @@ def test_numpy_atr_matches_original_pandas_true_range():
     expected = true_range.ewm(alpha=1 / 14, adjust=False).mean()
 
     np.testing.assert_allclose(atr(df).to_numpy(), expected.to_numpy(), rtol=0, atol=1e-15)
+
+
+
+def test_current_regime_matches_original_classification_and_metrics():
+    from fxbot.regime import adx, vol_ratio, regime_series, current_regime
+
+    df = synthetic("15m", days=20)
+    old_label = regime_series(df)[-1]
+    old_adx = adx(df).iloc[-1]
+    old_vol = vol_ratio(df).iloc[-1]
+    expected = {
+        "label": str(old_label),
+        "adx": None if np.isnan(old_adx) else round(float(old_adx), 1),
+        "vol_ratio": None if np.isnan(old_vol) else round(float(old_vol), 2),
+        "compressed": bool(not np.isnan(old_vol) and old_vol < 0.7),
+    }
+    assert current_regime(df) == expected
