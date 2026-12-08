@@ -52,8 +52,22 @@ def regime_series(df: pd.DataFrame) -> np.ndarray:
 
 
 def current_regime(df: pd.DataFrame) -> dict:
-    lab = regime_series(df)[-1]
-    a, v = adx(df).iloc[-1], vol_ratio(df).iloc[-1]
+    """Summarize the latest regime without recomputing ADX/ATR-derived series."""
+    adx_values = adx(df)
+    vol_values = vol_ratio(df)
+    a, v = adx_values.iloc[-1], vol_values.iloc[-1]
+
+    if np.isnan(a):
+        lab = UNKNOWN
+    elif a < 20:
+        lab = RANGING
+    elif a < 25:
+        lab = TRANSITION
+    else:
+        lab = TRENDING
+    if not np.isnan(a) and not np.isnan(v) and v > 1.8:
+        lab = VOLATILE
+
     return dict(label=str(lab), adx=None if np.isnan(a) else round(float(a), 1),
                 vol_ratio=None if np.isnan(v) else round(float(v), 2),
                 compressed=bool(not np.isnan(v) and v < 0.7))
