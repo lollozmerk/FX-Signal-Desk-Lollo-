@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from fxbot import load_symbols
+from fxbot.indicators import atr
 from fxbot.data import resample, split_bulk, synthetic
 from fxbot.modes import TIMEFRAMES
 from fxbot.news import ccys_of, parse_events, sample_news, upcoming_high
@@ -93,3 +94,25 @@ def test_load_csv_epoch_milliseconds(tmp_path):
                  "1735689600000,1.1,1.2,1.0,1.15,1\n1735690500000,1.15,1.2,1.1,1.18,1\n")
     df = load_csv(str(p))
     assert str(df.index[0]) == "2025-01-01 00:00:00+00:00" and len(df) == 2
+
+
+
+def test_numpy_atr_matches_original_pandas_true_range():
+    rng = np.random.default_rng(42)
+    close = 1.08 + np.cumsum(rng.normal(0, 0.0003, 500))
+    spread = rng.uniform(0.00005, 0.001, 500)
+    df = pd.DataFrame({
+        "high": close + spread,
+        "low": close - spread,
+        "close": close,
+    }, index=pd.date_range("2025-01-01", periods=500, freq="15min", tz="UTC"))
+
+    previous = df["close"].shift()
+    true_range = pd.concat([
+        df["high"] - df["low"],
+        (df["high"] - previous).abs(),
+        (df["low"] - previous).abs(),
+    ], axis=1).max(axis=1)
+    expected = true_range.ewm(alpha=1 / 14, adjust=False).mean()
+
+    np.testing.assert_allclose(atr(df).to_numpy(), expected.to_numpy(), rtol=0, atol=1e-15)
