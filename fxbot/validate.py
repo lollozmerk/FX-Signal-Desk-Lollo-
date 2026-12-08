@@ -16,7 +16,8 @@ DUR = {"15m": pd.Timedelta(minutes=15), "4h": pd.Timedelta(hours=4), "1h": pd.Ti
 
 
 def replay(df_src: pd.DataFrame, symbol: str, mode: str = "swing", step: int = 3, spread_pips: float = 1.0,
-           min_ratio: float = 0.6, progress: bool = True):
+           min_ratio: float = 0.6, progress: bool = True, slippage_pips: float = 0.2,
+           commission_pips: float = 0.0):
     """df_src: 15m candles for scalp mode, 15m or 1h candles for swing / daily."""
     m = MODES[mode]
     base = df_src if mode == "scalp" else resample(df_src, m["interval"])
@@ -47,7 +48,9 @@ def replay(df_src: pd.DataFrame, symbol: str, mode: str = "swing", step: int = 3
         if progress and len(sigs) % 25 == 0:
             print(f"  ...{len(sigs)} signals (bar {k}/{len(base)})", flush=True)
 
-    res = run_backtest(base, sigs, symbol, spread_pips=spread_pips)
+    # Keep validation execution costs aligned with the normal backtest. A zero-cost replay is misleading for scalping.
+    res = run_backtest(base, sigs, symbol, spread_pips=spread_pips,
+                       slippage_pips=slippage_pips, commission_pips=commission_pips)
     if res.stats.get("trades", 0):
         res.trades["grade"] = [grades.get((t, st), "?") for t, st in zip(res.trades["signal_time"], res.trades["strategy"])]
     return res, base
