@@ -246,7 +246,7 @@ def test_backtest_stop_gap_is_filled_at_the_open():
     df.iloc[11, df.columns.get_loc("high")] = 1.0910
     df.iloc[11, df.columns.get_loc("low")] = 1.0890
     df.iloc[11, df.columns.get_loc("close")] = 1.0905
-    s = Signal(10, idx[10], "EURUSD", "t", "scalp", 1, 1.1000, 1.0950, 1.1100, 2.0,
+    s = Signal(9, idx[9], "EURUSD", "t", "scalp", 1, 1.1000, 1.0950, 1.1100, 2.0,
                "market", 0, "", "Asia", "trend", "15m", "trending")
     result = run_backtest(df, [s], "EURUSD", spread_pips=0)
     assert result.trades.iloc[0]["outcome"] == "SL"
