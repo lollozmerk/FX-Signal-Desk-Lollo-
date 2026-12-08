@@ -224,6 +224,20 @@ def test_limit_setup_uses_confirmation_strictly_after_touch():
     assert out["ready"] and out["entry"] == pytest.approx(1.0998)
 
 
+def test_market_setup_expires_if_target_trades_before_confirmation():
+    idx = pd.date_range("2025-01-06", periods=40, freq="5min", tz="UTC")
+    px = np.full(40, 1.1000)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0002, low=px - 0.0002, close=px, volume=0.0), index=idx)
+    df.iloc[-2, df.columns.get_loc("high")] = 1.1040  # target traded before the final confirmation bar
+    df.iloc[-1, df.columns.get_loc("open")] = 1.1001
+    df.iloc[-1, df.columns.get_loc("high")] = 1.1005
+    df.iloc[-1, df.columns.get_loc("close")] = 1.1004
+    s = Signal(10, idx[10], "EURUSD", "trendpull", "scalp", 1, 1.1000, 1.0980, 1.1030, 1.5,
+               "market", 0, "test", "London KZ", "trend", "15m", "trending", "x")
+    out = execute(df, s, 0.001, config.load("none.json"))
+    assert not out["ready"] and "target traded" in out["wait"]
+
+
 def test_backtest_stop_gap_is_filled_at_the_open():
     idx = pd.date_range("2025-01-06", periods=20, freq="15min", tz="UTC")
     p = np.full(20, 1.1000)
