@@ -1,4 +1,4 @@
-"""Replay the EXACT live signal logic (analysis.analyze incl. confirmation gate) over history,
+""""Replay the EXACT live signal logic (analysis.analyze incl. confirmation gate) over history,
 as if running live: at every step it only sees closed candles up to that moment, and a signal is
 entered on the next candle. Prints win rate / avg R / profit factor by grade, session and strategy.
 """
@@ -16,38 +16,49 @@ DUR = {"15m": pd.Timedelta(minutes=15), "4h": pd.Timedelta(hours=4), "1h": pd.Ti
 
 
 def replay(df_src: pd.DataFrame, symbol: str, mode: str = "swing", step: int = 3, spread_pips: float = 1.0,
-           min_ratio: float = 0.6, progress: bool = True):
+           min_ratio: float = 0.6, progress: bool = True, slippage_pips: float = 0.2,
+           commission_pips: float = 0.0, risk_pct: float = 1.0):
     """df_src: 15m candles for scalp mode, 15m or 1h candles for swing / daily."""
     m = MODES[mode]
     base = df_src if mode == "scalp" else resample(df_src, m["interval"])
     htf_full = resample(df_src, m["htf"]) if m["htf"] else None
     bar = DUR[m["interval"]]
     htf_bar = DUR[m["htf"]] if m["htf"] else None
+    # Search on the sorted HTF index instead of rebuilding a full boolean mask on every replay bar.
+    # This is equivalent to: htf_full.index + htf_bar <= now, but avoids scanning the entire HTF history.
+    htf_index = htf_full.index if htf_full is not None else None
     win = {"scalp": 1500, "swing": 700, "daily": 500}[mode]
     first = 230 if mode == "daily" else 260
     sigs, grades, seen = [], {}, set()
 
-    for k in range(first, len(base) - 1, step):
+    total = max(0, (len(base) - 1 - first + step - 1) // step)
+    for iteration, k in enumerate(range(first, len(base) - 1, step), start=1):
         now = base.index[k - 1] + bar  # moment the last candle closed
-        htf = htf_full[htf_full.index + htf_bar <= now].iloc[-600:] if htf_full is not None else None
+        if htf_full is not None:
+            htf_end = htf_index.searchsorted(now - htf_bar, side="right")
+            htf = htf_full.iloc[max(0, htf_end - 600):htf_end]
+        else:
+            htf = None
         an = analyze(symbol, mode, base.iloc[max(0, k - win): k], htf, m["htf_name"], strict=True, min_ratio=min_ratio, detail=False)
         s = an["signal"]
-        if not s:
-            continue
-        key = (s["strategy"], s["side"], s["time"])
-        if key in seen:
-            continue
-        seen.add(key)
-        t = base.index[k - 1]
-        sigs.append(Signal(k - 1, t, symbol, s["strategy"], mode, 1 if s["side"] == "BUY" else -1, s["entry"],
-                           s["sl"], s["tp2"], s["rr"], s["entry_type"], max(int(s["expiry"]), 1),
-                           "", an["session"], s.get("family", ""), m["interval"], an.get("regime", {}).get("label", "unknown"),
-                           s.get("invalidation", "")))
-        grades[(t, s["strategy"])] = s["grade"]
-        if progress and len(sigs) % 25 == 0:
-            print(f"  ...{len(sigs)} signals (bar {k}/{len(base)})", flush=True)
+        if s:
+            key = (s["strategy"], s["side"], s["time"])
+            if key not in seen:
+                seen.add(key)
+                t = base.index[k - 1]
+                sigs.append(Signal(k - 1, t, symbol, s["strategy"], mode, 1 if s["side"] == "BUY" else -1, s["entry"],
+                                   s["sl"], s["tp2"], s["rr"], s["entry_type"], max(int(s["expiry"]), 1),
+                                   "", an["session"], s.get("family", ""), m["interval"], an.get("regime", {}).get("label", "unknown"),
+                                   s.get("invalidation", "")))
+                grades[(t, s["strategy"])] = s["grade"]
+                if progress and len(sigs) % 25 == 0:
+                    print(f"  ...{len(sigs)} signals (bar {k}/{len(base)})", flush=True)
+        if progress and iteration % 500 == 0:
+            print(f"  ...replay progress: {iteration}/{total} bars ({100 * iteration / max(total, 1):.1f}%) | {len(sigs)} signals", flush=True)
 
-    res = run_backtest(base, sigs, symbol, spread_pips=spread_pips)
+    # Keep validation execution costs aligned with the normal backtest. A zero-cost replay is misleading for scalping.
+    res = run_backtest(base, sigs, symbol, risk_pct=risk_pct, spread_pips=spread_pips,
+                       slippage_pips=slippage_pips, commission_pips=commission_pips)
     if res.stats.get("trades", 0):
         res.trades["grade"] = [grades.get((t, st), "?") for t, st in zip(res.trades["signal_time"], res.trades["strategy"])]
     return res, base
@@ -69,4 +80,4 @@ def report(res, symbol: str, mode: str) -> str:
         verdict = ("Sample too small to trust (<100 trades). Use more history, e.g. Dukascopy CSV." if n < 100
                    else "Sample is usable, but still check it holds on a period you did not tune on.")
         out += ["", f"Note: {verdict}"]
-    return "\n".join(out)
+    return "\\n".join(out)

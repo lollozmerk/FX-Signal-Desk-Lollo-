@@ -11,7 +11,7 @@ from fxbot.data import resample, synthetic
 from fxbot.regime import current_regime, regime_series
 from fxbot.risk import atr_stop, dedupe, invalidated, position_size, validate
 from fxbot.strategies import FAMILIES, STRATEGIES, Signal
-from fxbot.workflow import evaluate, plan, setups
+from fxbot.workflow import evaluate, execute, plan, setups
 
 CASES = [(n, m) for n, c in STRATEGIES.items() for m in c.PRESETS]
 _cache = {}
@@ -180,6 +180,26 @@ def test_same_candle_conflict_counts_as_loss_and_costs_reduce_r():
     assert r1.trades["r"].iloc[0] < r0.trades["r"].iloc[0], "costs must make the result worse"
 
 
+def test_historical_validation_passes_all_execution_costs(monkeypatch):
+    from types import SimpleNamespace
+    import fxbot.validate as validation
+
+    captured = {}
+    def fake_backtest(df, signals, symbol, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(stats={}, trades=pd.DataFrame())
+
+    monkeypatch.setattr(validation, "analyze", lambda *args, **kwargs: {"signal": None})
+    monkeypatch.setattr(validation, "run_backtest", fake_backtest)
+    idx = pd.date_range("2025-01-06", periods=300, freq="15min", tz="UTC")
+    px = np.full(300, 1.1)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0001, low=px - 0.0001, close=px, volume=0.0), index=idx)
+
+    validation.replay(df, "EURUSD", "scalp", step=3, spread_pips=0.6,
+                      slippage_pips=0.2, commission_pips=0.1, risk_pct=0.25, progress=False)
+    assert captured == {"risk_pct": 0.25, "spread_pips": 0.6, "slippage_pips": 0.2, "commission_pips": 0.1}
+
+
 def test_split_backtest_separates_periods_and_breakdown_groups():
     df = frames()["swing"]
     sigs = STRATEGIES["donchian"]("swing").generate(df, "EURUSD")
@@ -195,6 +215,63 @@ def test_split_backtest_separates_periods_and_breakdown_groups():
 def _wf_frames(days=120):
     raw = synthetic("5m", days=days, step_min=5)
     return raw, {"5m": raw, "15m": resample(raw, "15m"), "1h": resample(raw, "1h")}
+
+
+def test_limit_setup_requires_a_confirmation_bar_after_the_touch():
+    idx = pd.date_range("2025-01-06", periods=40, freq="5min", tz="UTC")
+    px = np.full(40, 1.1000)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0002, low=px - 0.0002, close=px, volume=0.0), index=idx)
+    # The final candle touches the limit: it cannot also serve as the later confirmation candle.
+    df.iloc[-1, df.columns.get_loc("low")] = 1.0998
+    s = Signal(10, idx[-2], "EURUSD", "ict", "scalp", 1, 1.0998, 1.0980, 1.1034, 2.0,
+               "limit", 6, "test", "London KZ", "ict", "15m", "trending", "x")
+    cfg = config.load("none.json")
+    out = execute(df, s, 0.001, cfg)
+    assert not out["ready"] and "later 5m confirmation" in out["wait"]
+
+
+def test_limit_setup_uses_confirmation_strictly_after_touch():
+    idx = pd.date_range("2025-01-06", periods=40, freq="5min", tz="UTC")
+    px = np.full(40, 1.1000)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0002, low=px - 0.0002, close=px, volume=0.0), index=idx)
+    df.iloc[-2, df.columns.get_loc("low")] = 1.0997  # limit touch
+    df.iloc[-1, df.columns.get_loc("open")] = 1.1001
+    df.iloc[-1, df.columns.get_loc("high")] = 1.1005
+    df.iloc[-1, df.columns.get_loc("close")] = 1.1004  # bullish close through prior high
+    s = Signal(10, idx[10], "EURUSD", "ict", "scalp", 1, 1.0998, 1.0980, 1.1034, 2.0,
+               "limit", 6, "test", "London KZ", "ict", "15m", "trending", "x")
+    out = execute(df, s, 0.001, config.load("none.json"))
+    assert out["ready"] and out["entry"] == pytest.approx(1.0998)
+
+
+def test_market_setup_expires_if_target_trades_before_confirmation():
+    idx = pd.date_range("2025-01-06", periods=40, freq="5min", tz="UTC")
+    px = np.full(40, 1.1000)
+    df = pd.DataFrame(dict(open=px, high=px + 0.0002, low=px - 0.0002, close=px, volume=0.0), index=idx)
+    df.iloc[-2, df.columns.get_loc("high")] = 1.1040  # target traded before the final confirmation bar
+    df.iloc[-1, df.columns.get_loc("open")] = 1.1001
+    df.iloc[-1, df.columns.get_loc("high")] = 1.1005
+    df.iloc[-1, df.columns.get_loc("close")] = 1.1004
+    s = Signal(10, idx[10], "EURUSD", "trendpull", "scalp", 1, 1.1000, 1.0980, 1.1030, 1.5,
+               "market", 0, "test", "London KZ", "trend", "15m", "trending", "x")
+    out = execute(df, s, 0.001, config.load("none.json"))
+    assert not out["ready"] and "target traded" in out["wait"]
+
+
+def test_backtest_stop_gap_is_filled_at_the_open():
+    idx = pd.date_range("2025-01-06", periods=20, freq="15min", tz="UTC")
+    p = np.full(20, 1.1000)
+    df = pd.DataFrame(dict(open=p, high=p + 0.0002, low=p - 0.0002, close=p, volume=0.0), index=idx)
+    df.iloc[11, df.columns.get_loc("open")] = 1.0900
+    df.iloc[11, df.columns.get_loc("high")] = 1.0910
+    df.iloc[11, df.columns.get_loc("low")] = 1.0890
+    df.iloc[11, df.columns.get_loc("close")] = 1.0905
+    s = Signal(9, idx[9], "EURUSD", "t", "scalp", 1, 1.1000, 1.0950, 1.1100, 2.0,
+               "market", 0, "", "Asia", "trend", "15m", "trending")
+    result = run_backtest(df, [s], "EURUSD", spread_pips=0)
+    assert result.trades.iloc[0]["outcome"] == "SL"
+    assert result.trades.iloc[0]["exit"] == pytest.approx(1.0900)
+    assert result.trades.iloc[0]["r"] == pytest.approx(-2.0)
 
 
 def test_workflow_missing_data_is_no_trade():
