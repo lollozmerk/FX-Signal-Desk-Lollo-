@@ -18,9 +18,25 @@ on:
         required: true
         default: "2"
       step:
-        description: "Check every N candles (bigger = faster; use 12 for scalp, 3 for swing, 1 for daily)"
+        description: "Check every N 15m candles (1 = full-resolution scalp validation)"
         required: true
-        default: "6"
+        default: "1"
+      spread:
+        description: "EURUSD spread in pips"
+        required: true
+        default: "0.6"
+      slippage:
+        description: "Slippage in pips per side"
+        required: true
+        default: "0.2"
+      commission:
+        description: "Round-trip commission in pips"
+        required: true
+        default: "0"
+      risk:
+        description: "Account risk per trade in percent"
+        required: true
+        default: "0.25"
 
 permissions:
   contents: read
@@ -70,6 +86,10 @@ jobs:
           SYMBOL: ${{ inputs.symbol }}
           MODE: ${{ inputs.mode }}
           STEP: ${{ inputs.step }}
+          SPREAD: ${{ inputs.spread }}
+          SLIPPAGE: ${{ inputs.slippage }}
+          COMMISSION: ${{ inputs.commission }}
+          RISK: ${{ inputs.risk }}
         run: |
           set -o pipefail
           f=$(ls history/*.csv | head -1)
@@ -80,7 +100,8 @@ jobs:
             echo "Last line:"; tail -1 "$f"
             echo
           } 2>&1 | tee -a report.txt
-          python -m fxbot validate --symbol "$SYMBOL" --mode "$MODE" --csv "$f" --step "$STEP" 2>&1 | tee -a report.txt
+          python -m fxbot validate --symbol "$SYMBOL" --mode "$MODE" --csv "$f" --step "$STEP" \
+              --spread "$SPREAD" --slippage "$SLIPPAGE" --commission "$COMMISSION" --risk "$RISK" 2>&1 | tee -a report.txt
       - name: Show results on the summary page
         if: always()
         env:
