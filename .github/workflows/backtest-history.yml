@@ -1,6 +1,12 @@
 name: backtest-history
 # Downloads past prices from Dukascopy (free) and replays the bot's rules over them.
 on:
+  push:
+    branches: ["fix/execution-backtest-safety"]
+    paths:
+      - ".github/workflows/backtest-history.yml"
+      - "fxbot/**"
+      - "tests/**"
   workflow_dispatch:
     inputs:
       symbol:
@@ -67,15 +73,16 @@ jobs:
           echo "Downloading $sym from $from to $to" | tee dl.log
           rm -rf history; mkdir -p history
           # slow and patient: small batches, pauses, retries
-          npx --yes dukascopy-node -i "$sym" -from "$from" -to "$to" -t m15 -f csv -dir history \
-            -bs 5 -bp 1000 -r 5 -rp 2000 -v 2>&1 | tail -60 | tee -a dl.log || true
+          set -o pipefail
+          npx --yes dukascopy-node -i "$sym" -from "$from" -to "$to" -t m15 -p bid -f csv -dir history \
+            -bs 5 -bp 1000 -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 2>&1 | tee -a dl.log
           f=$(ls history/*.csv 2>/dev/null | head -1)
           rows=0; [ -n "$f" ] && rows=$(wc -l < "$f")
           echo "Rows downloaded: $rows" | tee -a dl.log
           if [ "$rows" -lt 1000 ]; then
             echo "Too little data, trying one month as a test..." | tee -a dl.log
             rm -rf test; mkdir test
-            npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -f csv -dir test -r 5 -rp 2000 -v 2>&1 | tail -40 | tee -a dl.log || true
+            npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -p bid -f csv -dir test -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 2>&1 | tee -a dl.log || true
             ls -la test | tee -a dl.log
           fi
           cp dl.log report.txt
