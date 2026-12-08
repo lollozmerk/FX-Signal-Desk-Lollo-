@@ -121,6 +121,15 @@ def execute(df5: pd.DataFrame, sig, a_setup: float, cfg: dict, df1: pd.DataFrame
     px = float(c[-1])
     fill_idx = None
 
+    if sig.entry_type != "limit":
+        # A market setup is stale once its stop or target has traded on any later 5m bar.
+        hit_sl = (l[after] <= sig.sl).any() if side == 1 else (h[after] >= sig.sl).any()
+        hit_tp = (h[after] >= sig.tp).any() if side == 1 else (l[after] <= sig.tp).any()
+        if hit_sl:
+            return dict(ready=False, wait="market setup invalidated: stop-loss traded after the setup", notes=notes)
+        if hit_tp:
+            return dict(ready=False, wait="market setup expired: target traded before a fresh entry confirmation", notes=notes)
+
     if sig.entry_type == "limit":
         touched_mask = (l <= sig.entry) if side == 1 else (h >= sig.entry)
         touched_idx = np.flatnonzero(after & touched_mask)
