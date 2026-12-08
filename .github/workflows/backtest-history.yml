@@ -74,15 +74,16 @@ jobs:
           : > report.txt
           echo "Downloading $sym from $from to $to" | tee dl.log
           rm -rf history; mkdir -p history
+          # Weekends and holidays legitimately return no candles. Retry, then skip those periods.
           npx --yes dukascopy-node -i "$sym" -from "$from" -to "$to" -t m15 -p bid -f csv -dir history \
-            -bs 5 -bp 1000 -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 2>&1 | tee -a dl.log
+            -bs 5 -bp 1000 -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 --no-fail-after-retries 2>&1 | tee -a dl.log
           f=$(ls history/*.csv 2>/dev/null | head -1)
           rows=0; [ -n "$f" ] && rows=$(wc -l < "$f")
           echo "Rows downloaded: $rows" | tee -a dl.log
           if [ "$rows" -lt 1000 ]; then
             echo "Too little data, trying one month as a diagnostic..." | tee -a dl.log
             rm -rf test; mkdir test
-            npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -p bid -f csv -dir test -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 2>&1 | tee -a dl.log || true
+            npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -p bid -f csv -dir test -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 --no-fail-after-retries 2>&1 | tee -a dl.log
             ls -la test | tee -a dl.log
           fi
           cp dl.log report.txt
