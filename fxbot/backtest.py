@@ -71,11 +71,22 @@ def run_backtest(df, signals: list[Signal], symbol, risk_pct=1.0, spread_pips=1.
 
         ei, ex, r, outcome = n - 1, c[-1], None, "open"
         for j in range(fi, n):
+            # Process the opening price first: a stop crossed by a gap fills at the worse open.
+            # A favourable TP gap is conservatively capped at the planned target.
+            gap_sl = o[j] <= s.sl if side == 1 else o[j] >= s.sl
+            gap_tp = o[j] >= tp if side == 1 else o[j] <= tp
+            if gap_sl:
+                ei, ex, outcome = j, float(o[j]), "SL"
+                r = (ex - fill) * side / risk
+                break
+            if gap_tp:
+                ei, ex, r, outcome = j, tp, s.rr, "TP"
+                break
             hit_sl = l[j] <= s.sl if side == 1 else h[j] >= s.sl
             hit_tp = h[j] >= tp if side == 1 else l[j] <= tp
             if hit_sl:
                 if hit_tp:
-                    conflicts += 1  # both inside one candle: unknowable, counted as a loss
+                    conflicts += 1  # intrabar path is unknowable: assume SL first
                 ei, ex, r, outcome = j, s.sl, -1.0, "SL"
                 break
             if hit_tp:
@@ -171,7 +182,7 @@ def trade_outcome(df: pd.DataFrame, s: Signal) -> str:
         fi = fill = None
         for j in range(j0, min(j0 + s.expiry, n)):
             if (side == 1 and l[j] <= s.entry) or (side == -1 and h[j] >= s.entry):
-                fi, fill = j, s.entry
+                fi, fill = j, min(s.entry, o[j]) if side == 1 else max(s.entry, o[j])
                 break
         if fi is None:
             return "unfilled" if j0 + s.expiry <= n else "open"
@@ -180,8 +191,16 @@ def trade_outcome(df: pd.DataFrame, s: Signal) -> str:
         return "unfilled"
     tp = fill + side * s.rr * risk
     for j in range(fi, n):
-        if (l[j] <= s.sl) if side == 1 else (h[j] >= s.sl):
+        gap_sl = o[j] <= s.sl if side == 1 else o[j] >= s.sl
+        gap_tp = o[j] >= tp if side == 1 else o[j] <= tp
+        if gap_sl:
             return "SL"
-        if (h[j] >= tp) if side == 1 else (l[j] <= tp):
+        if gap_tp:
+            return "TP"
+        hit_sl = l[j] <= s.sl if side == 1 else h[j] >= s.sl
+        hit_tp = h[j] >= tp if side == 1 else l[j] <= tp
+        if hit_sl:
+            return "SL"
+        if hit_tp:
             return "TP"
     return "open"
