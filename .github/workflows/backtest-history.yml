@@ -12,7 +12,7 @@ on:
         required: true
         type: choice
         options: [swing, scalp, daily]
-        default: swing
+        default: scalp
       years:
         description: "How many years back (1 to 3)"
         required: true
