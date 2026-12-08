@@ -106,6 +106,8 @@ def main():
     va.add_argument("--synthetic", action="store_true")
     va.add_argument("--step", type=int, default=3, help="bars between checks (keep <=3 for scalp)")
     va.add_argument("--spread", type=float, default=None, help="spread in pips (default: typical for the pair, see config)")
+    va.add_argument("--slippage", type=float, default=None, help="slippage in pips (default: config backtest.slippage_pips)")
+    va.add_argument("--commission", type=float, default=None, help="round-trip commission in pips (default: config backtest.commission_pips)")
     va.add_argument("--min-ratio", type=float, default=0.6, help="share of confirmations required (0.6 = 60%%)")
 
     db = sub.add_parser("dashboard", help="build the web dashboard into the docs folder")
@@ -164,8 +166,13 @@ def main():
             df = load_csv(a.csv, "15m")
         else:
             df = fetch(a.symbol, "15m" if a.mode == "scalp" else "1h")
-        spread = a.spread if a.spread is not None else spread_pips(load_config(), a.symbol)
-        res, _ = replay(df, a.symbol, a.mode, a.step, spread, a.min_ratio)
+        cfg = load_config()
+        spread = a.spread if a.spread is not None else spread_pips(cfg, a.symbol)
+        slippage = a.slippage if a.slippage is not None else cfg["backtest"]["slippage_pips"]
+        commission = a.commission if a.commission is not None else cfg["backtest"]["commission_pips"]
+        print(f"Execution costs: spread={spread:g} pips, slippage={slippage:g} pips, commission={commission:g} pips (round trip)")
+        res, _ = replay(df, a.symbol, a.mode, a.step, spread, a.min_ratio,
+                        slippage_pips=slippage, commission_pips=commission)
         print(report(res, a.symbol, a.mode))
     elif a.cmd == "dashboard":
         from .dashboard import build, demo_frames
