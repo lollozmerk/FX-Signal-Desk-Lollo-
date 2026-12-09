@@ -60,3 +60,5 @@ if __name__ == "__main__":
     main()
 
 # Re-run profiling against the latest indicator and regime optimizations.
+
+# Re-profile with cached NY session-hour conversion.
