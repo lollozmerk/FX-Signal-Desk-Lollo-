@@ -1,0 +1,32 @@
+name: scan-smoke
+# Validate live EURUSD market-data retrieval and the signal pipeline without sending alerts.
+on:
+  push:
+    branches: [release/eurusd-demo]
+    paths:
+      - "fxbot/**"
+      - "config.json"
+      - "requirements.txt"
+      - ".github/workflows/scan-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-smoke
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Fetch EURUSD data and evaluate scalp workflow (no notifications)
+        run: python -m fxbot scan --symbols EURUSD --mode scalp --no-notify --min-grade B
