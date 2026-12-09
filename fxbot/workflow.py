@@ -238,7 +238,8 @@ def evaluate(symbol: str, frames: dict, cfg: dict | None = None, events: list | 
     stages["risk"] = dict(status="pass", text=f"risk {risk / pip_size(symbol):.1f} pips, RR {rr_final:.2f}")
 
     # final
-    size = position_size(cfg["risk"]["account"], cfg["risk"]["risk_pct"], entry, sl, symbol)
+    size = position_size(cfg["risk"]["account"], cfg["risk"]["risk_pct"], entry, sl, symbol,
+                         cfg["risk"].get("account_currency", "USD"))
     cls = STRATEGIES[sig.strategy]
     expl = [sig.reason,
             f"{tf['plan']} bias is {pl['bias']} ({pl['trend']['label'].lower()}, {pl['regime']['label']})",

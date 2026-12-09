@@ -1,0 +1,29 @@
+{
+  "strategies": { "enabled": null },
+  "risk": {
+    "account": 10000.0,
+    "account_currency": "EUR",
+    "risk_pct": 0.25,
+    "max_risk_pct": 0.25,
+    "min_rr": 1.5,
+    "min_rr_family": { "mean_reversion": 1.0 },
+    "stop_atr_min": 0.4,
+    "stop_atr_max": 4.0,
+    "max_spread_to_risk": 0.15,
+    "vol_ratio_max": 2.5,
+    "vol_ratio_min": 0.35,
+    "sessions": null,
+    "dedupe_bars": 8
+  },
+  "spreads": { "default": 1.5, "EURUSD": 0.6 },
+  "workflow": {
+    "plan": "1h",
+    "setup": "15m",
+    "execute": "5m",
+    "precision": "1m",
+    "use_precision": false,
+    "setup_max_age_bars": 3,
+    "chase_r": 0.5
+  },
+  "backtest": { "slippage_pips": 0.2, "commission_pips": 0.0, "dev_fraction": 0.7 }
+}
