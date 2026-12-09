@@ -19,10 +19,22 @@ WINDOWS = {
 }
 DEFAULT_KZ = ("London KZ", "NY AM KZ")
 
+# One-entry cache: session helpers repeatedly convert the same immutable DatetimeIndex
+# to New York local time while analyzing one candle frame. Keep memory bounded and
+# key by object identity (not timestamps) so distinct indexes never share stale data.
+_HOURS_INDEX: pd.DatetimeIndex | None = None
+_HOURS_VALUES: np.ndarray | None = None
+
 
 def _hours(index: pd.DatetimeIndex) -> np.ndarray:
+    global _HOURS_INDEX, _HOURS_VALUES
+    if index is _HOURS_INDEX and _HOURS_VALUES is not None:
+        return _HOURS_VALUES
     ny = index.tz_convert(NY)
-    return (ny.hour + ny.minute / 60.0).to_numpy()
+    values = (ny.hour + ny.minute / 60.0).to_numpy()
+    values.setflags(write=False)
+    _HOURS_INDEX, _HOURS_VALUES = index, values
+    return values
 
 
 def window_mask(index: pd.DatetimeIndex, name: str) -> np.ndarray:

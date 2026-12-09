@@ -105,21 +105,49 @@ def setups(df: pd.DataFrame, symbol: str, bias: str, cfg: dict, enabled: list[st
 
 # ------------------------------------------------------------------ 3. execute (5m, optional 1m)
 def execute(df5: pd.DataFrame, sig, a_setup: float, cfg: dict, df1: pd.DataFrame | None = None) -> dict:
-    """Entry confirmation on the 5m. Returns dict(ready, entry, sl, notes, wait)."""
+    """Confirm only after the setup (and, for limits, after the first fill-touch) is observable."""
     wf, side = cfg["workflow"], sig.side
     risk0 = (sig.entry - sig.sl) * side
+    if df5 is None or len(df5) < 2 or risk0 <= 0:
+        return dict(ready=False, wait="not enough valid 5m data after the setup", notes=[])
     o, h, l, c = (df5[k].to_numpy() for k in ("open", "high", "low", "close"))
     a5 = float(atr(df5).iloc[-1])
     notes = []
     sig_time = pd.Timestamp(sig.time)
-    after = df5.index > sig_time
+    after = np.asarray(df5.index > sig_time)
+    after_idx = np.flatnonzero(after)
+    if not len(after_idx):
+        return dict(ready=False, wait="waiting for a closed 5m candle after the setup", notes=notes)
     px = float(c[-1])
+    fill_idx = None
+
+    if sig.entry_type != "limit":
+        # A market setup is stale once its stop or target has traded on any later 5m bar.
+        hit_sl = (l[after] <= sig.sl).any() if side == 1 else (h[after] >= sig.sl).any()
+        hit_tp = (h[after] >= sig.tp).any() if side == 1 else (l[after] <= sig.tp).any()
+        if hit_sl:
+            return dict(ready=False, wait="market setup invalidated: stop-loss traded after the setup", notes=notes)
+        if hit_tp:
+            return dict(ready=False, wait="market setup expired: target traded before a fresh entry confirmation", notes=notes)
 
     if sig.entry_type == "limit":
-        touched = bool(((l[after] <= sig.entry) if side == 1 else (h[after] >= sig.entry)).any()) if after.any() else False
-        if not touched:
+        touched_mask = (l <= sig.entry) if side == 1 else (h >= sig.entry)
+        touched_idx = np.flatnonzero(after & touched_mask)
+        if not len(touched_idx):
             return dict(ready=False, wait=f"limit entry {sig.entry:.{_dec(sig.symbol)}f} not reached yet", notes=notes)
-        notes.append("price has reached the limit zone")
+        fill_idx = int(touched_idx[0])
+        if fill_idx >= len(df5) - 1:
+            return dict(ready=False, wait="limit level reached; waiting for a later 5m confirmation candle", notes=notes)
+        # Once the limit is touched, the setup is no longer actionable if its stop or target
+        # has already traded. If both are touched in one candle, conservatively count the stop first.
+        post_fill = slice(fill_idx, len(df5))
+        hit_sl = (l[post_fill] <= sig.sl).any() if side == 1 else (h[post_fill] >= sig.sl).any()
+        hit_tp = (h[post_fill] >= sig.tp).any() if side == 1 else (l[post_fill] <= sig.tp).any()
+        if hit_sl:
+            return dict(ready=False, wait="limit setup invalidated: stop-loss traded after the entry touch", notes=notes)
+        if hit_tp:
+            return dict(ready=False, wait="limit setup expired: target traded before a fresh confirmation", notes=notes)
+        notes.append("price touched the limit zone; confirmation is from a later 5m candle")
         entry = float(sig.entry)
     else:
         moved = (px - sig.entry) * side / risk0
@@ -127,14 +155,16 @@ def execute(df5: pd.DataFrame, sig, a_setup: float, cfg: dict, df1: pd.DataFrame
             return dict(ready=False, wait=f"price already ran {moved:.1f}R from the setup entry: wait for a pullback", notes=notes)
         entry = px
 
-    # 5m confirmation: last closed candle goes our way and takes out the previous candle's extreme
+    # The latest closed candle must be strictly later than the setup and (for limits) the fill-touch candle.
+    if fill_idx is not None and len(df5) - 1 <= fill_idx:
+        return dict(ready=False, wait="waiting for a 5m candle after the limit touch", notes=notes)
     ok = (c[-1] > o[-1] and c[-1] > h[-2]) if side == 1 else (c[-1] < o[-1] and c[-1] < l[-2])
     if not ok:
         return dict(ready=False, wait="waiting for a 5m candle that closes in the trade direction through the previous high/low",
                     notes=notes)
-    notes.append("5m candle confirmed: closed " + ("up through the previous high" if side == 1 else "down through the previous low"))
+    notes.append("5m candle confirmed after the setup" + (" and limit touch" if fill_idx is not None else ""))
 
-    # optional 1m precision: only refines an existing setup, never creates a trade
+    # Optional 1m precision: only refines an existing setup, never creates a trade.
     if wf.get("use_precision"):
         if df1 is None or len(df1) < 30:
             notes.append("1m precision requested but 1m data is missing, skipped")
@@ -146,7 +176,7 @@ def execute(df5: pd.DataFrame, sig, a_setup: float, cfg: dict, df1: pd.DataFrame
             entry = float(c1[-1]) if sig.entry_type == "market" else entry
             notes.append("1m confirmation candle agrees (precision entry)")
 
-    # stop refinement from 5m structure: allowed only if it is TIGHTER than the setup stop and not noise-tight
+    # Stop refinement from 5m structure: only tighten it, never widen it.
     sl = float(sig.sl)
     seg = df5.iloc[-30:]
     piv = pivot_idx(seg["low"].to_numpy() if side == 1 else seg["high"].to_numpy(), 2, "min" if side == 1 else "max")

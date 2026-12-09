@@ -1,5 +1,5 @@
 name: scan
-# Looks for setups every 15 minutes on weekdays and sends graded ones to Telegram.
+# Scans EURUSD scalping setups every 5 minutes on weekdays and sends alerts to Telegram.
 on:
   schedule:
     - cron: "*/5 * * * 1-5"
@@ -30,7 +30,7 @@ jobs:
           key: state-${{ github.run_id }}
           restore-keys: state-
       - name: Scan markets
-        run: python -m fxbot scan
+        run: python -m fxbot scan --symbols EURUSD --mode scalp
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

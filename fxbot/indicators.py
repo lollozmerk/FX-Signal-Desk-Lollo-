@@ -9,12 +9,18 @@ def ema(s: pd.Series, n: int) -> pd.Series:
 
 
 def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
-    pc = df["close"].shift()
-    tr = pd.concat(
-        [df["high"] - df["low"], (df["high"] - pc).abs(), (df["low"] - pc).abs()], axis=1
-    ).max(axis=1)
-    return tr.ewm(alpha=1 / n, adjust=False).mean()
+    """Wilder ATR. Use NumPy for true-range selection to avoid building a
+    three-column temporary DataFrame on every strategy evaluation."""
+    high = df["high"].to_numpy(dtype=float)
+    low = df["low"].to_numpy(dtype=float)
+    close = df["close"].to_numpy(dtype=float)
+    prev_close = np.empty_like(close)
+    prev_close[0] = np.nan
+    prev_close[1:] = close[:-1]
 
+    # fmax matches pandas' skip-NaN row maximum, including the first candle.
+    tr = np.fmax.reduce((high - low, np.abs(high - prev_close), np.abs(low - prev_close)))
+    return pd.Series(tr, index=df.index).ewm(alpha=1 / n, adjust=False).mean()
 
 def swing_points(df: pd.DataFrame, n: int = 3):
     """Latest *confirmed* swing high / low (forward-filled).

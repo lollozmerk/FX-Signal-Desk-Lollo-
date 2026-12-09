@@ -1,10 +1,16 @@
 name: backtest-history
 # Downloads past prices from Dukascopy (free) and replays the bot's rules over them.
 on:
+  push:
+    branches: ["fix/execution-backtest-safety"]
+    paths:
+      - ".github/workflows/backtest-history.yml"
+      - "fxbot/**"
+      - "tests/**"
   workflow_dispatch:
     inputs:
       symbol:
-        description: "Pair, for example EURUSD (also XAUUSD)"
+        description: "Pair, for example EURUSD"
         required: true
         default: "EURUSD"
       mode:
@@ -12,15 +18,31 @@ on:
         required: true
         type: choice
         options: [swing, scalp, daily]
-        default: swing
+        default: scalp
       years:
         description: "How many years back (1 to 3)"
         required: true
         default: "2"
       step:
-        description: "Check every N candles (bigger = faster; use 12 for scalp, 3 for swing, 1 for daily)"
+        description: "Check every N 15m candles (1 = full-resolution scalp validation)"
         required: true
-        default: "6"
+        default: "1"
+      spread:
+        description: "EURUSD spread in pips"
+        required: true
+        default: "0.6"
+      slippage:
+        description: "Slippage in pips per side"
+        required: true
+        default: "0.2"
+      commission:
+        description: "Round-trip commission in pips"
+        required: true
+        default: "0"
+      risk:
+        description: "Account risk per trade in percent"
+        required: true
+        default: "0.25"
 
 permissions:
   contents: read
@@ -42,24 +64,26 @@ jobs:
       - name: Download 15 minute history from Dukascopy
         shell: bash
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          YEARS: ${{ inputs.years }}
+          SYMBOL: ${{ inputs.symbol || 'EURUSD' }}
+          YEARS: ${{ inputs.years || '2' }}
         run: |
+          set -o pipefail
           sym=$(echo "$SYMBOL" | tr 'A-Z' 'a-z' | tr -cd 'a-z')
           from=$(date -u -d "$YEARS years ago" +%F)
           to=$(date -u -d "yesterday" +%F)
+          : > report.txt
           echo "Downloading $sym from $from to $to" | tee dl.log
           rm -rf history; mkdir -p history
-          # slow and patient: small batches, pauses, retries
-          npx --yes dukascopy-node -i "$sym" -from "$from" -to "$to" -t m15 -f csv -dir history \
-            -bs 5 -bp 1000 -r 5 -rp 2000 -v 2>&1 | tail -60 | tee -a dl.log || true
+          # Weekends and holidays legitimately return no candles. Retry, then skip those periods.
+          npx --yes dukascopy-node -i "$sym" -from "$from" -to "$to" -t m15 -p bid -f csv -dir history \
+            -bs 5 -bp 1000 -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 --no-fail-after-retries 2>&1 | tee -a dl.log
           f=$(ls history/*.csv 2>/dev/null | head -1)
           rows=0; [ -n "$f" ] && rows=$(wc -l < "$f")
           echo "Rows downloaded: $rows" | tee -a dl.log
           if [ "$rows" -lt 1000 ]; then
-            echo "Too little data, trying one month as a test..." | tee -a dl.log
+            echo "Too little data, trying one month as a diagnostic..." | tee -a dl.log
             rm -rf test; mkdir test
-            npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -f csv -dir test -r 5 -rp 2000 -v 2>&1 | tail -40 | tee -a dl.log || true
+            npx --yes dukascopy-node -i "$sym" -from "$(date -u -d '35 days ago' +%F)" -to "$to" -t m15 -p bid -f csv -dir test -r 5 -rp 2000 --retry-on-empty --rate-limit-retries 5 --no-fail-after-retries 2>&1 | tee -a dl.log
             ls -la test | tee -a dl.log
           fi
           cp dl.log report.txt
@@ -67,9 +91,13 @@ jobs:
       - name: Replay history
         shell: bash
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          MODE: ${{ inputs.mode }}
-          STEP: ${{ inputs.step }}
+          SYMBOL: ${{ inputs.symbol || 'EURUSD' }}
+          MODE: ${{ inputs.mode || 'scalp' }}
+          STEP: ${{ inputs.step || '1' }}
+          SPREAD: ${{ inputs.spread || '0.6' }}
+          SLIPPAGE: ${{ inputs.slippage || '0.2' }}
+          COMMISSION: ${{ inputs.commission || '0' }}
+          RISK: ${{ inputs.risk || '0.25' }}
         run: |
           set -o pipefail
           f=$(ls history/*.csv | head -1)
@@ -80,12 +108,13 @@ jobs:
             echo "Last line:"; tail -1 "$f"
             echo
           } 2>&1 | tee -a report.txt
-          python -m fxbot validate --symbol "$SYMBOL" --mode "$MODE" --csv "$f" --step "$STEP" 2>&1 | tee -a report.txt
+          python -m fxbot validate --symbol "$SYMBOL" --mode "$MODE" --csv "$f" --step "$STEP" \
+              --spread "$SPREAD" --slippage "$SLIPPAGE" --commission "$COMMISSION" --risk "$RISK" 2>&1 | tee -a report.txt
       - name: Show results on the summary page
         if: always()
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          MODE: ${{ inputs.mode }}
+          SYMBOL: ${{ inputs.symbol || 'EURUSD' }}
+          MODE: ${{ inputs.mode || 'scalp' }}
         run: |
           { echo "### Backtest: $SYMBOL ($MODE)"; echo '```'; cat report.txt 2>/dev/null || echo "no report was written"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -93,3 +122,4 @@ jobs:
         with:
           name: backtest-report
           path: report.txt
+          if-no-files-found: warn
