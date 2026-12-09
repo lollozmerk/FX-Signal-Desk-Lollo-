@@ -87,6 +87,10 @@ def test_position_size_math():
     j = position_size(10_000, 1.0, 150.00, 149.50, "USDJPY")  # 50 pips
     assert j["stop_pips"] == 50.0 and 0.2 < j["lots"] < 0.4 and j["exact"]
     assert position_size(10_000, 1.0, 1.1, 1.1, "EURUSD")["lots"] == 0.0
+    eur = position_size(10_000, 0.25, 1.1000, 1.0950, "EURUSD", "EUR")
+    assert eur["risk_amount"] == 25.0 and eur["account_currency"] == "EUR" and eur["exact"]
+    assert eur["pip_value_per_lot"] == pytest.approx(10 / 1.1, rel=1e-4)
+    assert eur["lots"] == 0.06
 
 
 def test_atr_stop_direction():
