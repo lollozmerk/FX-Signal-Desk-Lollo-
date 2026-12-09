@@ -2,6 +2,7 @@
   "strategies": { "enabled": null },
   "risk": {
     "account": 10000.0,
+    "account_currency": "EUR",
     "risk_pct": 0.25,
     "max_risk_pct": 0.25,
     "min_rr": 1.5,
