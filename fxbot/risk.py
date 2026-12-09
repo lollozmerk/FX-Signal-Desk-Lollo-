@@ -10,34 +10,48 @@ from .backtest import pip_size
 from .config import spread_pips
 
 
-def pip_value_per_lot(symbol: str, price: float) -> tuple[float, bool]:
-    """Approximate USD value of one pip for one standard lot, and whether the number is exact enough.
-    USD-quoted pairs are exact ($10). USD-base pairs use the current price. Crosses need another rate, so they
-    return an approximation (flagged False): check your broker's calculator before sizing."""
+def pip_value_per_lot(symbol: str, price: float, account_currency: str = "USD") -> tuple[float, bool]:
+    """Pip value for one standard lot, expressed in the account currency when conversion is supported.
+    For EURUSD, a USD-quoted pip value is converted to EUR using the entry price. Unsupported crosses
+    are explicitly marked approximate so users can verify with their broker's contract calculator."""
     s = symbol.upper().replace("/", "")
+    currency = account_currency.upper()
     pip = pip_size(s)
     from .symbols import is_oil
     if is_oil(s):
-        return 10.0, False   # 1 lot is usually 1,000 barrels, so one cent = about 10 USD. Contract sizes differ by broker: check yours
+        return 10.0, currency == "USD"
     if s.startswith(("XAU", "XAG")):
-        return (10.0 if s.startswith("XAU") else 50.0), True  # 100 oz and 5000 oz contracts
+        usd_value = 10.0 if s.startswith("XAU") else 50.0
+        if currency == "USD":
+            return usd_value, True
+        return usd_value, False
     if s.endswith("USD"):
-        return 10.0, True
+        usd_value = 10.0
+        if currency == "USD":
+            return usd_value, True
+        if currency == s[:3] and price > 0:
+            return usd_value / price, True
+        return usd_value, False
     if s.startswith("USD"):
-        return 100000 * pip / price, True
+        usd_value = 100000 * pip / price
+        if currency == "USD":
+            return usd_value, True
+        return usd_value, False
     return 10.0, False
 
 
-def position_size(account: float, risk_pct: float, entry: float, sl: float, symbol: str) -> dict:
+def position_size(account: float, risk_pct: float, entry: float, sl: float, symbol: str,
+                  account_currency: str = "USD") -> dict:
     """Lots so that hitting the stop loses about risk_pct of the account."""
     pip = pip_size(symbol)
     stop_pips = abs(entry - sl) / pip
     if stop_pips <= 0:
         return dict(lots=0.0, risk_amount=0.0, stop_pips=0.0, exact=False)
-    value, exact = pip_value_per_lot(symbol, entry)
+    value, exact = pip_value_per_lot(symbol, entry, account_currency)
     risk_amount = account * risk_pct / 100
     lots = risk_amount / (stop_pips * value)
-    return dict(lots=round(lots, 2), risk_amount=round(risk_amount, 2), stop_pips=round(stop_pips, 1), exact=exact)
+    return dict(lots=round(lots, 2), risk_amount=round(risk_amount, 2), stop_pips=round(stop_pips, 1),
+                pip_value_per_lot=round(value, 4), account_currency=account_currency.upper(), exact=exact)
 
 
 def atr_stop(entry: float, atr_value: float, side: int, mult: float = 1.5) -> float:
