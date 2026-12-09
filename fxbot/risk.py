@@ -4,6 +4,8 @@ validate(...) returns (ok, reasons). A signal is rejected when ANY rule fails, n
 """
 from __future__ import annotations
 
+import math
+
 import pandas as pd
 
 from .backtest import pip_size
@@ -50,7 +52,9 @@ def position_size(account: float, risk_pct: float, entry: float, sl: float, symb
     value, exact = pip_value_per_lot(symbol, entry, account_currency)
     risk_amount = account * risk_pct / 100
     lots = risk_amount / (stop_pips * value)
-    return dict(lots=round(lots, 2), risk_amount=round(risk_amount, 2), stop_pips=round(stop_pips, 1),
+    # Round DOWN to the common 0.01 lot step: rounding to nearest could exceed the user's risk cap.
+    lots = math.floor(lots * 100 + 1e-9) / 100
+    return dict(lots=lots, risk_amount=round(risk_amount, 2), stop_pips=round(stop_pips, 1),
                 pip_value_per_lot=round(value, 4), account_currency=account_currency.upper(), exact=exact)
 
 
