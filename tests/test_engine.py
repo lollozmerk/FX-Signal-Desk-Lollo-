@@ -90,7 +90,7 @@ def test_position_size_math():
     eur = position_size(10_000, 0.25, 1.1000, 1.0950, "EURUSD", "EUR")
     assert eur["risk_amount"] == 25.0 and eur["account_currency"] == "EUR" and eur["exact"]
     assert eur["pip_value_per_lot"] == pytest.approx(10 / 1.1, rel=1e-4)
-    assert eur["lots"] == 0.06
+    assert eur["lots"] == 0.05  # round down so the suggested size never exceeds the €25 risk cap
 
 
 def test_atr_stop_direction():
