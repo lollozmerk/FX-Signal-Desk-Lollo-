@@ -51,10 +51,17 @@ def send(text: str) -> None:
     print(text, flush=True)
     tok = os.getenv("TELEGRAM_BOT_TOKEN")
     if tok:
-        for chat in chat_ids(os.getenv("TELEGRAM_CHAT_ID")):  # one failing chat must not stop the others
+        chats = chat_ids(os.getenv("TELEGRAM_CHAT_ID"))
+        if not chats:
+            raise RuntimeError("TELEGRAM_BOT_TOKEN is set but TELEGRAM_CHAT_ID is empty")
+        failures = []
+        for chat in chats:  # try every configured chat before reporting failures
             ok, err = _post(f"https://api.telegram.org/bot{tok}/sendMessage", {"chat_id": chat, "text": text})
             if not ok:
+                failures.append(f"{chat}: {err}")
                 print(f"[notify] Telegram failed for chat {chat}: {err}")
+        if failures:
+            raise RuntimeError("Telegram delivery failed: " + "; ".join(failures))
     hook = os.getenv("DISCORD_WEBHOOK_URL")
     if hook:
         ok, err = _post(hook, {"content": text[:1900]})
