@@ -21,7 +21,7 @@ def pip_value_per_lot(symbol: str, price: float, account_currency: str = "USD") 
     pip = pip_size(s)
     from .symbols import is_oil
     if is_oil(s):
-        return 10.0, currency == "USD"
+        return 10.0, False
     if s.startswith(("XAU", "XAG")):
         usd_value = 10.0 if s.startswith("XAU") else 50.0
         if currency == "USD":
