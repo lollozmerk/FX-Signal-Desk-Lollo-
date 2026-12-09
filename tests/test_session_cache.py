@@ -27,4 +27,4 @@ def test_cached_hours_preserve_new_york_dst_and_session_labels():
     np.testing.assert_array_equal(window_mask(idx, "London KZ"), expected_london)
     labels = session_labels(idx)
     assert len(labels) == len(idx)
-    assert labels[0] == "London KZ"
+    assert labels[2] == "London KZ"
